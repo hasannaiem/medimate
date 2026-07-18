@@ -1,0 +1,47 @@
+# Serverless Devs config — deploys MediMate to Alibaba Cloud Function Compute 3.0
+# as a custom container. This file is the code-level proof of Alibaba Cloud deployment.
+#
+# Prereqs:
+#   npm install -g @serverless-devs/s
+#   s config add --AccountID <id> --AccessKeyID <key> --AccessKeySecret <secret> -a default
+#   Push the image to Alibaba Cloud Container Registry (ACR) first — see deploy/README.md
+#
+# Deploy: s deploy -y
+
+edition: 3.0.0
+name: medimate
+access: default
+
+vars:
+  region: ap-southeast-1   # Singapore — closest to dashscope-intl endpoint
+
+resources:
+  medimate:
+    component: fc3
+    props:
+      region: ${vars.region}
+      functionName: medimate
+      description: MediMate — health-literacy MemoryAgent on Qwen Cloud
+      runtime: custom-container
+      cpu: 1
+      memorySize: 2048
+      diskSize: 512
+      timeout: 120
+      customContainerConfig:
+        # Replace with your ACR image after `docker push` (see deploy/README.md)
+        image: registry.ap-southeast-1.aliyuncs.com/<your-namespace>/medimate:latest
+        port: 9000
+      environmentVariables:
+        DASHSCOPE_API_KEY: ${env(DASHSCOPE_API_KEY)}
+        MEDIMATE_DB: /mnt/data/medimate.db
+      # NAS mount keeps the memory SQLite database persistent across cold starts —
+      # persistent memory is the whole point of a MemoryAgent.
+      nasConfig: auto
+      vpcConfig: auto
+      logConfig: auto
+      triggers:
+        - triggerName: http
+          triggerType: http
+          triggerConfig:
+            authType: anonymous
+            methods: [GET, POST]

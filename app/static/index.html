@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MediMate — your health documents, explained</title>
+<style>
+  :root {
+    --bg: #f4f7f6; --card: #ffffff; --ink: #1d2b2a; --muted: #64807d;
+    --accent: #0f8a7a; --accent-soft: #e0f2ef; --warn: #b4232a; --warn-soft: #fdecec;
+    --border: #dce6e4; --radius: 14px;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { background: var(--card); border-bottom: 1px solid var(--border); padding: 14px 24px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  header h1 { font-size: 1.25rem; color: var(--accent); }
+  header .tag { font-size: .8rem; color: var(--muted); }
+  header .controls { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  input, select, button, textarea { font: inherit; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  button { background: var(--accent); color: #fff; border: none; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: wait; }
+  main { display: grid; grid-template-columns: 1fr 340px; gap: 18px; padding: 18px 24px; max-width: 1200px; margin: 0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+  .card h2 { font-size: 1rem; margin-bottom: 10px; color: var(--accent); }
+  #chat-log { display: flex; flex-direction: column; gap: 10px; min-height: 300px; max-height: 55vh; overflow-y: auto; padding: 4px; }
+  .msg { padding: 10px 14px; border-radius: 12px; max-width: 85%; white-space: pre-wrap; line-height: 1.45; }
+  .msg.user { align-self: flex-end; background: var(--accent-soft); }
+  .msg.bot { align-self: flex-start; background: var(--bg); border: 1px solid var(--border); }
+  .msg.warning { align-self: stretch; background: var(--warn-soft); border: 1px solid var(--warn); color: var(--warn); font-weight: 600; }
+  .composer { display: flex; gap: 8px; margin-top: 12px; }
+  .composer textarea { flex: 1; resize: none; height: 60px; }
+  .drop { border: 2px dashed var(--border); border-radius: var(--radius); padding: 22px; text-align: center; color: var(--muted); cursor: pointer; margin-bottom: 12px; }
+  .drop:hover { border-color: var(--accent); color: var(--accent); }
+  #memory-panel .mem { font-size: .82rem; padding: 6px 8px; border-left: 3px solid var(--accent); background: var(--bg); border-radius: 0 8px 8px 0; margin-bottom: 6px; }
+  #memory-panel .mem .tier { font-size: .7rem; text-transform: uppercase; color: var(--muted); letter-spacing: .05em; }
+  .med { display: flex; justify-content: space-between; font-size: .85rem; padding: 6px 0; border-bottom: 1px dashed var(--border); }
+  .disclaimer { font-size: .75rem; color: var(--muted); margin-top: 14px; text-align: center; grid-column: 1 / -1; padding: 0 24px 18px; }
+  .spinner { display: none; color: var(--muted); font-size: .85rem; padding: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🩺 MediMate</h1>
+  <span class="tag">health documents, explained — remembers your history</span>
+  <div class="controls">
+    <input id="user-id" placeholder="your name / id" value="demo-user" style="width:130px">
+    <select id="language">
+      <option value="English">English</option>
+      <option value="Bangla (বাংলা)">বাংলা</option>
+    </select>
+  </div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Talk to MediMate</h2>
+    <div class="drop" id="drop">📄 Click or drop a prescription / lab report photo here</div>
+    <input type="file" id="file-input" accept="image/*" hidden>
+    <div id="chat-log"></div>
+    <div class="spinner" id="spinner">MediMate is thinking…</div>
+    <div class="composer">
+      <textarea id="message" placeholder="Ask about your meds, reports, symptoms…"></textarea>
+      <button id="send">Send</button>
+    </div>
+  </section>
+
+  <aside>
+    <section class="card" style="margin-bottom:18px">
+      <h2>💊 Your medications</h2>
+      <div id="meds-panel"><em style="color:var(--muted);font-size:.85rem">nothing yet</em></div>
+    </section>
+    <section class="card" id="memory-panel">
+      <h2>🧠 What MediMate remembers</h2>
+      <div id="mems"><em style="color:var(--muted);font-size:.85rem">no memories yet — upload a report or chat</em></div>
+    </section>
+  </aside>
+
+  <p class="disclaimer">MediMate explains medical documents — it is not a doctor. Always confirm with your physician or pharmacist before acting. Built on Qwen Cloud.</p>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const uid = () => $('user-id').value.trim() || 'demo-user';
+const lang = () => $('language').value;
+
+function addMsg(text, cls) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + cls;
+  div.textContent = text;
+  $('chat-log').appendChild(div);
+  $('chat-log').scrollTop = $('chat-log').scrollHeight;
+}
+
+function busy(on) { $('spinner').style.display = on ? 'block' : 'none'; $('send').disabled = on; }
+
+async function refreshMemory() {
+  const res = await fetch('/api/memory/' + encodeURIComponent(uid()));
+  const data = await res.json();
+  const meds = $('meds-panel');
+  meds.innerHTML = data.medications.length
+    ? data.medications.map(m => `<div class="med"><span>${m.name} ${m.dosage || ''}</span><span style="color:var(--muted)">since ${m.first_seen}</span></div>`).join('')
+    : '<em style="color:var(--muted);font-size:.85rem">nothing yet</em>';
+  const all = [...data.semantic, ...data.procedural, ...data.episodic];
+  $('mems').innerHTML = all.length
+    ? all.map(m => `<div class="mem"><span class="tier">${m.tier}</span><br>${m.content}</div>`).join('')
+    : '<em style="color:var(--muted);font-size:.85rem">no memories yet</em>';
+}
+
+$('drop').onclick = () => $('file-input').click();
+$('drop').ondragover = e => e.preventDefault();
+$('drop').ondrop = e => { e.preventDefault(); if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]); };
+$('file-input').onchange = () => { if ($('file-input').files[0]) uploadFile($('file-input').files[0]); };
+
+async function uploadFile(file) {
+  addMsg('📄 Uploaded: ' + file.name, 'user');
+  busy(true);
+  try {
+    const form = new FormData();
+    form.append('user_id', uid());
+    form.append('language', lang());
+    form.append('file', file);
+    const res = await fetch('/api/report', { method: 'POST', body: form });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    for (const w of data.warnings || [])
+      addMsg(`⚠️ ${w.severity.toUpperCase()}: ${w.pair.join(' + ')} — ${w.issue} ${w.action}`, 'warning');
+    addMsg(data.explanation, 'bot');
+    refreshMemory();
+  } catch (err) { addMsg('Error: ' + err.message, 'warning'); }
+  busy(false);
+}
+
+async function send() {
+  const text = $('message').value.trim();
+  if (!text) return;
+  $('message').value = '';
+  addMsg(text, 'user');
+  busy(true);
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: uid(), message: text, language: lang() }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    addMsg(data.reply, 'bot');
+    refreshMemory();
+  } catch (err) { addMsg('Error: ' + err.message, 'warning'); }
+  busy(false);
+}
+
+$('send').onclick = send;
+$('message').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+refreshMemory();
+</script>
+</body>
+</html>
